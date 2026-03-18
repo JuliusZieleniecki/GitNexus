@@ -8,14 +8,30 @@ export const NODE_COLORS: Record<NodeLabel, string> = {
   Folder: '#6366f1',     // Indigo
   File: '#3b82f6',       // Blue
   Class: '#f59e0b',      // Amber - stands out
+  Struct: '#fb923c',     // Orange - data structure
   Function: '#10b981',   // Emerald
   Method: '#14b8a6',     // Teal
+  Constructor: '#34d399', // Green lighter
   Variable: '#64748b',   // Slate - muted (less important)
+  Const: '#38bdf8',      // Sky - stable value
+  Static: '#818cf8',     // Indigo light
+  Property: '#22d3ee',   // Cyan - object shape/detail
   Interface: '#ec4899',  // Pink
   Enum: '#f97316',       // Orange
+  Macro: '#fb7185',      // Rose - C/C++ preprocessor
+  TypeAlias: '#c084fc',  // Lavender
+  Typedef: '#a78bfa',    // Violet light
+  Namespace: '#60a5fa',  // Soft blue
+  Union: '#fbbf24',      // Amber light
+  Trait: '#2dd4bf',      // Teal light
+  Impl: '#06b6d4',       // Cyan stronger
+  Record: '#fca5a5',     // Soft red
+  Delegate: '#4ade80',   // Green light
+  Annotation: '#fde047', // Yellow
   Decorator: '#eab308',  // Yellow
   Import: '#475569',     // Slate darker - very muted
   Type: '#a78bfa',       // Violet light
+  Template: '#9333ea',   // Purple deeper
   CodeElement: '#64748b', // Slate - muted
   Community: '#818cf8',  // Indigo light - cluster indicator
   Process: '#f43f5e',    // Rose - execution flow indicator
@@ -30,14 +46,30 @@ export const NODE_SIZES: Record<NodeLabel, number> = {
   Folder: 10,      // Structural - clearly bigger than files
   File: 6,         // Common element - smaller than folders
   Class: 8,        // Important code structure
+  Struct: 7,       // Important data structure
   Function: 4,     // Common code element - small
   Method: 3,       // Smaller than function
+  Constructor: 3,  // Similar to methods
   Variable: 2,     // Tiny - leaf node
+  Const: 2.2,      // Small stable value
+  Static: 2.2,     // Small shared value
+  Property: 2.4,   // Small but useful contract detail
   Interface: 7,    // Important type definition
   Enum: 5,         // Type definition
+  Macro: 2.2,      // Small but meaningful in embedded code
+  TypeAlias: 3,    // Small type detail
+  Typedef: 3,      // C/C++ alias
+  Namespace: 6,    // Grouping structure
+  Union: 4,        // Type definition
+  Trait: 5,        // Trait definition
+  Impl: 4,         // Implementation block
+  Record: 5,       // Structured type
+  Delegate: 4,     // Callable type
+  Annotation: 2,   // Tiny modifier
   Decorator: 2,    // Tiny modifier
   Import: 1.5,     // Very small - usually hidden anyway
   Type: 3,         // Type alias - small
+  Template: 4,     // Generic declaration
   CodeElement: 2,  // Generic small
   Community: 0,    // Hidden by default - metadata node
   Process: 0,      // Hidden by default - metadata node
@@ -71,11 +103,17 @@ export const DEFAULT_VISIBLE_LABELS: NodeLabel[] = [
   'Folder',
   'File',
   'Class',
+  'Struct',
   'Function',
   'Method',
   'Interface',
   'Enum',
   'Type',
+  'TypeAlias',
+  'Property',
+  'Variable',
+  'Import',
+  'Macro',
 ];
 
 // All filterable labels
@@ -83,11 +121,19 @@ export const FILTERABLE_LABELS: NodeLabel[] = [
   'Folder',
   'File',
   'Class',
+  'Struct',
   'Function',
   'Method',
   'Variable',
+  'Const',
+  'Static',
+  'Property',
   'Interface',
   'Import',
+  'Type',
+  'TypeAlias',
+  'Macro',
+  'Enum',
 ];
 
 // Edge/Relation types

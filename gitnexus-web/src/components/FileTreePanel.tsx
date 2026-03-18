@@ -182,8 +182,14 @@ const getNodeTypeIcon = (label: NodeLabel) => {
     case 'Folder': return Folder;
     case 'File': return FileCode;
     case 'Class': return Box;
+    case 'Struct': return Box;
     case 'Function': return Braces;
     case 'Method': return Braces;
+    case 'Type':
+    case 'TypeAlias':
+    case 'Enum':
+    case 'Macro':
+      return Hash;
     case 'Interface': return Hash;
     case 'Import': return FileCode;
     default: return Variable;
@@ -499,7 +505,7 @@ export const FileTreePanel = ({ onFocusNode }: FileTreePanelProps) => {
               Color Legend
             </h3>
             <div className="grid grid-cols-2 gap-2">
-              {(['Folder', 'File', 'Class', 'Function', 'Interface', 'Method'] as NodeLabel[]).map(label => (
+              {FILTERABLE_LABELS.slice(0, 10).map(label => (
                 <div key={label} className="flex items-center gap-1.5">
                   <div
                     className="w-2.5 h-2.5 rounded-full"

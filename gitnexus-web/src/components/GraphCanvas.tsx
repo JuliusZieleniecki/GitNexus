@@ -1,6 +1,6 @@
-import { useEffect, useCallback, useMemo, useState, forwardRef, useImperativeHandle } from 'react';
-import { ZoomIn, ZoomOut, Maximize2, Focus, RotateCcw, Play, Pause, Lightbulb, LightbulbOff } from 'lucide-react';
-import { useSigma } from '../hooks/useSigma';
+import { useEffect, useCallback, useMemo, useRef, useState, forwardRef, useImperativeHandle } from 'react';
+import { ZoomIn, ZoomOut, Maximize2, Focus, RotateCcw, Play, Pause, Lightbulb, LightbulbOff, Gauge, Sparkles, TimerReset } from 'lucide-react';
+import { useSigma, type LayoutMode } from '../hooks/useSigma';
 import { useAppState } from '../hooks/useAppState';
 import { knowledgeGraphToGraphology, filterGraphByDepth, SigmaNodeAttributes, SigmaEdgeAttributes } from '../lib/graph-adapter';
 import { QueryFAB } from './QueryFAB';
@@ -9,6 +9,33 @@ import Graph from 'graphology';
 export interface GraphCanvasHandle {
   focusNode: (nodeId: string) => void;
 }
+
+const LAYOUT_MODE_INFO: Record<LayoutMode, { label: string; hint: string; icon: typeof Gauge }> = {
+  balanced: {
+    label: 'Balanced',
+    hint: 'Fast pass for quick scans',
+    icon: Gauge,
+  },
+  readable: {
+    label: 'Readable',
+    hint: 'Cleaner spacing for exploration',
+    icon: Sparkles,
+  },
+  patient: {
+    label: 'Patient',
+    hint: 'Long-running polish, up to 10 min',
+    icon: TimerReset,
+  },
+};
+
+const formatDuration = (durationMs: number): string => {
+  if (durationMs >= 60000) {
+    const minutes = Math.round(durationMs / 60000);
+    return `${minutes} min`;
+  }
+
+  return `${Math.round(durationMs / 1000)} sec`;
+};
 
 export const GraphCanvas = forwardRef<GraphCanvasHandle>((_, ref) => {
   const {
@@ -29,6 +56,8 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle>((_, ref) => {
     animatedNodes,
   } = useAppState();
   const [hoveredNodeName, setHoveredNodeName] = useState<string | null>(null);
+  const [layoutMode, setLayoutMode] = useState<LayoutMode>('readable');
+  const lastLayoutMode = useRef<LayoutMode>('readable');
 
   const effectiveHighlightedNodeIds = useMemo(() => {
     if (!isAIHighlightsEnabled) return highlightedNodeIds;
@@ -88,6 +117,7 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle>((_, ref) => {
     stopLayout,
     selectedNode: sigmaSelectedNode,
     setSelectedNode: setSigmaSelectedNode,
+    layoutDurationMs,
   } = useSigma({
     onNodeClick: handleNodeClick,
     onNodeHover: handleNodeHover,
@@ -96,7 +126,21 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle>((_, ref) => {
     blastRadiusNodeIds: effectiveBlastRadiusNodeIds,
     animatedNodes: effectiveAnimatedNodes,
     visibleEdgeTypes,
+    layoutMode,
   });
+
+  const graphSummary = useMemo(() => {
+    if (!graph) return [];
+
+    return Array.from(
+      graph.nodes.reduce((counts, node) => {
+        counts.set(node.label, (counts.get(node.label) || 0) + 1);
+        return counts;
+      }, new Map<string, number>())
+    )
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 5);
+  }, [graph]);
 
   // Expose focusNode to parent via ref
   useImperativeHandle(ref, () => ({
@@ -157,6 +201,15 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle>((_, ref) => {
     }
   }, [appSelectedNode, setSigmaSelectedNode]);
 
+  useEffect(() => {
+    if (lastLayoutMode.current === layoutMode) {
+      return;
+    }
+    lastLayoutMode.current = layoutMode;
+    if (!graph) return;
+    startLayout();
+  }, [graph, layoutMode, startLayout]);
+
   // Focus on selected node
   const handleFocusSelected = useCallback(() => {
     if (appSelectedNode) {
@@ -198,6 +251,68 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle>((_, ref) => {
           <span className="font-mono text-sm text-text-primary">{hoveredNodeName}</span>
         </div>
       )}
+
+      {/* Graph readability controls */}
+      <div className="absolute top-4 left-4 w-[22rem] max-w-[calc(100%-2rem)] bg-elevated/85 border border-border-subtle rounded-2xl backdrop-blur-md shadow-2xl z-20">
+        <div className="px-4 pt-3 pb-2 border-b border-border-subtle/70">
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <div className="text-[11px] uppercase tracking-[0.18em] text-text-muted">Graph Lens</div>
+              <div className="text-sm font-semibold text-text-primary">Readable graph controls</div>
+            </div>
+            <div className="text-right">
+              <div className="text-[11px] uppercase tracking-[0.18em] text-text-muted">Current run</div>
+              <div className="text-xs text-text-primary">{formatDuration(layoutDurationMs)}</div>
+            </div>
+          </div>
+        </div>
+
+        <div className="p-3 flex flex-col gap-3">
+          <div className="grid grid-cols-3 gap-2">
+            {(Object.entries(LAYOUT_MODE_INFO) as [LayoutMode, typeof LAYOUT_MODE_INFO[LayoutMode]][]).map(([mode, info]) => {
+              const Icon = info.icon;
+              const isActive = layoutMode === mode;
+
+              return (
+                <button
+                  key={mode}
+                  onClick={() => setLayoutMode(mode)}
+                  className={`rounded-xl border px-3 py-2 text-left transition-colors ${
+                    isActive
+                      ? 'border-accent/60 bg-accent/15 text-text-primary'
+                      : 'border-border-subtle bg-black/10 text-text-secondary hover:bg-hover hover:text-text-primary'
+                  }`}
+                >
+                  <div className="flex items-center gap-2">
+                    <Icon className="w-4 h-4" />
+                    <span className="text-xs font-semibold">{info.label}</span>
+                  </div>
+                  <div className="mt-1 text-[11px] leading-snug text-text-muted">{info.hint}</div>
+                </button>
+              );
+            })}
+          </div>
+
+          {graph && (
+            <div className="flex flex-wrap gap-2">
+              <div className="rounded-full border border-border-subtle px-2.5 py-1 text-[11px] text-text-secondary">
+                {graph.nodes.length} nodes
+              </div>
+              <div className="rounded-full border border-border-subtle px-2.5 py-1 text-[11px] text-text-secondary">
+                {graph.relationships.length} edges
+              </div>
+              {graphSummary.map(([label, count]) => (
+                <div
+                  key={label}
+                  className="rounded-full border border-border-subtle px-2.5 py-1 text-[11px] text-text-secondary"
+                >
+                  {label} {count}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
 
       {/* Selection info bar */}
       {sigmaSelectedNode && appSelectedNode && (

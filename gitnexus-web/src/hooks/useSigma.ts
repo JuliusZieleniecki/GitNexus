@@ -8,6 +8,8 @@ import EdgeCurveProgram from '@sigma/edge-curve';
 import { SigmaNodeAttributes, SigmaEdgeAttributes } from '../lib/graph-adapter';
 import type { NodeAnimation } from './useAppState';
 import type { EdgeType } from '../lib/constants';
+
+export type LayoutMode = 'balanced' | 'readable' | 'patient';
 // Helper: Parse hex color to RGB
 const hexToRgb = (hex: string): { r: number; g: number; b: number } => {
   const result = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex);
@@ -57,6 +59,7 @@ interface UseSigmaOptions {
   blastRadiusNodeIds?: Set<string>;
   animatedNodes?: Map<string, NodeAnimation>;
   visibleEdgeTypes?: EdgeType[];
+  layoutMode?: LayoutMode;
 }
 
 interface UseSigmaReturn {
@@ -73,57 +76,94 @@ interface UseSigmaReturn {
   selectedNode: string | null;
   setSelectedNode: (nodeId: string | null) => void;
   refreshHighlights: () => void;
+  layoutDurationMs: number;
 }
 
-// Noverlap for final cleanup - minimal since it starts with good positions
-const NOVERLAP_SETTINGS = {
-  maxIterations: 20,  // Reduced - less cleanup needed
-  ratio: 1.1,
-  margin: 10,
-  expansion: 1.05,
+const getNoverlapSettings = (nodeCount: number, layoutMode: LayoutMode) => {
+  if (layoutMode === 'patient') {
+    return {
+      maxIterations: nodeCount > 2000 ? 200 : 140,
+      ratio: 1.35,
+      margin: nodeCount > 2000 ? 18 : 14,
+      expansion: 1.18,
+    };
+  }
+
+  if (layoutMode === 'readable') {
+    return {
+      maxIterations: nodeCount > 2000 ? 120 : 80,
+      ratio: 1.24,
+      margin: nodeCount > 2000 ? 14 : 12,
+      expansion: 1.12,
+    };
+  }
+
+  return {
+    maxIterations: 20,
+    ratio: 1.1,
+    margin: 10,
+    expansion: 1.05,
+  };
 };
 
-// ForceAtlas2 settings - FAST convergence since nodes start near their parents
-const getFA2Settings = (nodeCount: number) => {
+// ForceAtlas2 settings
+const getFA2Settings = (nodeCount: number, layoutMode: LayoutMode) => {
   const isSmall = nodeCount < 500;
   const isMedium = nodeCount >= 500 && nodeCount < 2000;
   const isLarge = nodeCount >= 2000 && nodeCount < 10000;
+  const readabilityBoost = layoutMode === 'patient' ? 1.45 : layoutMode === 'readable' ? 1.2 : 1;
   
   return {
-    // Lower gravity allows folders to stay spread out
-    gravity: isSmall ? 0.8 : isMedium ? 0.5 : isLarge ? 0.3 : 0.15,
+    gravity: (isSmall ? 0.8 : isMedium ? 0.5 : isLarge ? 0.3 : 0.15) / readabilityBoost,
     
-    // Higher scaling ratio = more spread out overall
-    scalingRatio: isSmall ? 15 : isMedium ? 30 : isLarge ? 60 : 100,
+    scalingRatio: (isSmall ? 15 : isMedium ? 30 : isLarge ? 60 : 100) * readabilityBoost,
     
-    // LOW slowDown = FASTER movement (converges quicker)
-    slowDown: isSmall ? 1 : isMedium ? 2 : isLarge ? 3 : 5,
+    slowDown: layoutMode === 'balanced'
+      ? (isSmall ? 1 : isMedium ? 2 : isLarge ? 3 : 5)
+      : layoutMode === 'readable'
+        ? (isSmall ? 1.5 : isMedium ? 2.5 : isLarge ? 4 : 6)
+        : (isSmall ? 2 : isMedium ? 3 : isLarge ? 5 : 7),
     
-    // Barnes-Hut for performance - use it even on smaller graphs
     barnesHutOptimize: nodeCount > 200,
-    barnesHutTheta: isLarge ? 0.8 : 0.6,  // Higher = faster but less accurate
+    barnesHutTheta: layoutMode === 'patient' ? 0.5 : isLarge ? 0.8 : 0.6,
     
-    // These help with clustering while keeping spread
     strongGravityMode: false,
     outboundAttractionDistribution: true,
-    linLogMode: false,
+    linLogMode: layoutMode !== 'balanced',
     adjustSizes: true,
     edgeWeightInfluence: 1,
   };
 };
 
-// Layout duration - let it run longer for better results
-// Web Worker + WebGL means minimal system impact
-const getLayoutDuration = (nodeCount: number): number => {
-  if (nodeCount > 10000) return 45000;  // 45s for huge graphs
-  if (nodeCount > 5000) return 35000;   // 35s
-  if (nodeCount > 2000) return 30000;   // 30s
-  if (nodeCount > 1000) return 30000;   // 30s
-  if (nodeCount > 500) return 25000;    // 25s
-  return 20000;                         // 20s for small graphs
+const getLayoutDuration = (nodeCount: number, layoutMode: LayoutMode): number => {
+  if (layoutMode === 'patient') {
+    if (nodeCount > 10000) return 600000;
+    if (nodeCount > 5000) return 420000;
+    if (nodeCount > 2000) return 300000;
+    if (nodeCount > 1000) return 240000;
+    if (nodeCount > 500) return 180000;
+    return 120000;
+  }
+
+  if (layoutMode === 'readable') {
+    if (nodeCount > 10000) return 180000;
+    if (nodeCount > 5000) return 120000;
+    if (nodeCount > 2000) return 90000;
+    if (nodeCount > 1000) return 75000;
+    if (nodeCount > 500) return 60000;
+    return 45000;
+  }
+
+  if (nodeCount > 10000) return 45000;
+  if (nodeCount > 5000) return 35000;
+  if (nodeCount > 2000) return 30000;
+  if (nodeCount > 1000) return 30000;
+  if (nodeCount > 500) return 25000;
+  return 20000;
 };
 
 export const useSigma = (options: UseSigmaOptions = {}): UseSigmaReturn => {
+  const layoutMode = options.layoutMode || 'readable';
   const containerRef = useRef<HTMLDivElement>(null);
   const sigmaRef = useRef<Sigma | null>(null);
   const graphRef = useRef<Graph<SigmaNodeAttributes, SigmaEdgeAttributes> | null>(null);
@@ -137,6 +177,7 @@ export const useSigma = (options: UseSigmaOptions = {}): UseSigmaReturn => {
   const animationFrameRef = useRef<number | null>(null);
   const [isLayoutRunning, setIsLayoutRunning] = useState(false);
   const [selectedNode, setSelectedNodeState] = useState<string | null>(null);
+  const layoutDurationMs = getLayoutDuration(graphRef.current?.order || 0, layoutMode);
 
   useEffect(() => {
     highlightedRef.current = options.highlightedNodeIds || new Set();
@@ -145,6 +186,23 @@ export const useSigma = (options: UseSigmaOptions = {}): UseSigmaReturn => {
     visibleEdgeTypesRef.current = options.visibleEdgeTypes || null;
     sigmaRef.current?.refresh();
   }, [options.highlightedNodeIds, options.blastRadiusNodeIds, options.animatedNodes, options.visibleEdgeTypes]);
+
+  useEffect(() => {
+    const sigma = sigmaRef.current as any;
+    if (!sigma?.setSetting) return;
+
+    const settingsByMode = layoutMode === 'patient'
+      ? { labelDensity: 0.22, labelRenderedSizeThreshold: 4, labelGridCellSize: 56 }
+      : layoutMode === 'readable'
+        ? { labelDensity: 0.16, labelRenderedSizeThreshold: 6, labelGridCellSize: 64 }
+        : { labelDensity: 0.1, labelRenderedSizeThreshold: 8, labelGridCellSize: 70 };
+
+    sigma.setSetting('labelDensity', settingsByMode.labelDensity);
+    sigma.setSetting('labelRenderedSizeThreshold', settingsByMode.labelRenderedSizeThreshold);
+    sigma.setSetting('labelGridCellSize', settingsByMode.labelGridCellSize);
+    sigma.setSetting('hideEdgesOnMove', layoutMode === 'balanced');
+    sigma.refresh();
+  }, [layoutMode]);
 
   // Animation loop for node effects
   useEffect(() => {
@@ -194,7 +252,7 @@ export const useSigma = (options: UseSigmaOptions = {}): UseSigmaReturn => {
   useEffect(() => {
     if (!containerRef.current) return;
 
-    const graph = new Graph<SigmaNodeAttributes, SigmaEdgeAttributes>();
+    const graph = new Graph<SigmaNodeAttributes, SigmaEdgeAttributes>({ multi: true });
     graphRef.current = graph;
 
     const sigma = new Sigma(graph, containerRef.current, {
@@ -509,7 +567,7 @@ export const useSigma = (options: UseSigmaOptions = {}): UseSigmaReturn => {
 
     // Get settings
     const inferredSettings = forceAtlas2.inferSettings(graph);
-    const customSettings = getFA2Settings(nodeCount);
+    const customSettings = getFA2Settings(nodeCount, layoutMode);
     const settings = { ...inferredSettings, ...customSettings };
     
     const layout = new FA2Layout(graph, { settings });
@@ -518,21 +576,20 @@ export const useSigma = (options: UseSigmaOptions = {}): UseSigmaReturn => {
     layout.start();
     setIsLayoutRunning(true);
 
-    const duration = getLayoutDuration(nodeCount);
+    const duration = getLayoutDuration(nodeCount, layoutMode);
     
     layoutTimeoutRef.current = setTimeout(() => {
       if (layoutRef.current) {
         layoutRef.current.stop();
         layoutRef.current = null;
         
-        // Light noverlap cleanup
-        noverlap.assign(graph, NOVERLAP_SETTINGS);
+        noverlap.assign(graph, getNoverlapSettings(nodeCount, layoutMode));
         sigmaRef.current?.refresh();
         
         setIsLayoutRunning(false);
       }
     }, duration);
-  }, []);
+  }, [layoutMode]);
 
   const setGraph = useCallback((newGraph: Graph<SigmaNodeAttributes, SigmaEdgeAttributes>) => {
     const sigma = sigmaRef.current;
@@ -609,13 +666,13 @@ export const useSigma = (options: UseSigmaOptions = {}): UseSigmaReturn => {
       
       const graph = graphRef.current;
       if (graph) {
-        noverlap.assign(graph, NOVERLAP_SETTINGS);
+        noverlap.assign(graph, getNoverlapSettings(graph.order, layoutMode));
         sigmaRef.current?.refresh();
       }
       
       setIsLayoutRunning(false);
     }
-  }, []);
+  }, [layoutMode]);
 
   const refreshHighlights = useCallback(() => {
     sigmaRef.current?.refresh();
@@ -635,5 +692,6 @@ export const useSigma = (options: UseSigmaOptions = {}): UseSigmaReturn => {
     selectedNode,
     setSelectedNode,
     refreshHighlights,
+    layoutDurationMs,
   };
 };

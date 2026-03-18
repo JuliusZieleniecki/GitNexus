@@ -29,6 +29,134 @@ export interface SigmaEdgeAttributes {
   zIndex?: number;
 }
 
+const STRUCTURAL_TYPES = new Set<NodeLabel>(['Project', 'Package', 'Module', 'Folder', 'Namespace']);
+const COMMUNITY_COLORED_TYPES = new Set<NodeLabel>([
+  'Function',
+  'Method',
+  'Constructor',
+  'Class',
+  'Struct',
+  'Interface',
+  'Trait',
+  'Impl',
+  'Record',
+  'Enum',
+  'Type',
+  'TypeAlias',
+  'Typedef',
+  'Property',
+  'Variable',
+  'Const',
+  'Static',
+  'Import',
+  'Macro',
+  'Template',
+]);
+
+const hashString = (value: string): number => {
+  let hash = 2166136261;
+  for (let i = 0; i < value.length; i++) {
+    hash ^= value.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return hash >>> 0;
+};
+
+const fractionFromString = (value: string): number => hashString(value) / 0xffffffff;
+
+const polarOffset = (radius: number, angle: number) => ({
+  x: radius * Math.cos(angle),
+  y: radius * Math.sin(angle),
+});
+
+const getCommunityLaneRadius = (label: NodeLabel): number => {
+  switch (label) {
+    case 'File':
+      return 18;
+    case 'Import':
+      return 26;
+    case 'Class':
+    case 'Struct':
+    case 'Interface':
+    case 'Trait':
+    case 'Impl':
+    case 'Record':
+      return 34;
+    case 'Function':
+    case 'Method':
+    case 'Constructor':
+      return 44;
+    case 'Property':
+    case 'Variable':
+    case 'Const':
+    case 'Static':
+      return 54;
+    case 'Enum':
+    case 'Type':
+    case 'TypeAlias':
+    case 'Typedef':
+    case 'Template':
+    case 'Macro':
+      return 62;
+    default:
+      return 50;
+  }
+};
+
+const getChildRadius = (parentType: NodeLabel | undefined, childType: NodeLabel, nodeCount: number): number => {
+  const densityScale = nodeCount > 5000 ? 1.35 : nodeCount > 1000 ? 1.2 : 1;
+
+  if (parentType === 'Folder' || parentType === 'Module' || parentType === 'Package' || parentType === 'Namespace') {
+    if (childType === 'File') return 26 * densityScale;
+    return 34 * densityScale;
+  }
+
+  if (parentType === 'File') {
+    switch (childType) {
+      case 'Import':
+        return 18 * densityScale;
+      case 'Class':
+      case 'Struct':
+      case 'Interface':
+      case 'Trait':
+      case 'Impl':
+      case 'Record':
+        return 28 * densityScale;
+      case 'Function':
+      case 'Method':
+      case 'Constructor':
+        return 36 * densityScale;
+      case 'Enum':
+      case 'Type':
+      case 'TypeAlias':
+      case 'Typedef':
+      case 'Template':
+      case 'Macro':
+        return 42 * densityScale;
+      case 'Property':
+      case 'Variable':
+      case 'Const':
+      case 'Static':
+        return 48 * densityScale;
+      default:
+        return 34 * densityScale;
+    }
+  }
+
+  switch (childType) {
+    case 'Method':
+    case 'Constructor':
+      return 18 * densityScale;
+    case 'Property':
+    case 'Variable':
+    case 'Const':
+    case 'Static':
+      return 22 * densityScale;
+    default:
+      return 26 * densityScale;
+  }
+};
+
 /**
  * Get node size scaled for graph density
  * Uses lower minimums to maintain hierarchy visibility even in huge graphs
@@ -84,24 +212,23 @@ export const knowledgeGraphToGraphology = (
   knowledgeGraph: KnowledgeGraph,
   communityMemberships?: Map<string, number>
 ): Graph<SigmaNodeAttributes, SigmaEdgeAttributes> => {
-  const graph = new Graph<SigmaNodeAttributes, SigmaEdgeAttributes>();
+  const graph = new Graph<SigmaNodeAttributes, SigmaEdgeAttributes>({ multi: true });
   const nodeCount = knowledgeGraph.nodes.length;
   
   // Build parent-child map from hierarchy relationships
   // CONTAINS: Folder -> File
-  // DEFINES: File -> Function/Class/Interface/Method
-  // IMPORTS: File -> Import
+  // DEFINES: File -> Function/Class/Interface/Method/Import
   // parent -> children
   const parentToChildren = new Map<string, string[]>();
   // child -> parent
   const childToParent = new Map<string, string>();
   
-  const hierarchyRelations = new Set(['CONTAINS', 'DEFINES', 'IMPORTS']);
+  const hierarchyRelations = new Set(['CONTAINS', 'DEFINES']);
   
   knowledgeGraph.relationships.forEach(rel => {
     // These relationships represent parent-child hierarchy for positioning
     if (hierarchyRelations.has(rel.type)) {
-      // source CONTAINS/DEFINES/IMPORTS target, so source is parent
+      // source CONTAINS/DEFINES target, so source is parent
       if (!parentToChildren.has(rel.sourceId)) {
         parentToChildren.set(rel.sourceId, []);
       }
@@ -114,8 +241,7 @@ export const knowledgeGraphToGraphology = (
   const nodeMap = new Map(knowledgeGraph.nodes.map(n => [n.id, n]));
   
   // Separate structural nodes (folders, packages) from content nodes
-  const structuralTypes = new Set(['Project', 'Package', 'Module', 'Folder']);
-  const structuralNodes = knowledgeGraph.nodes.filter(n => structuralTypes.has(n.label));
+  const structuralNodes = knowledgeGraph.nodes.filter(n => STRUCTURAL_TYPES.has(n.label));
   
   // Much wider spread for structural nodes - this is the key!
   const structuralSpread = Math.sqrt(nodeCount) * 40;
@@ -157,10 +283,14 @@ export const knowledgeGraphToGraphology = (
     const angle = index * goldenAngle;
     const radius = structuralSpread * Math.sqrt((index + 1) / Math.max(structuralNodes.length, 1));
     
-    // Add some randomness to prevent perfect patterns
-    const jitter = structuralSpread * 0.15;
-    const x = radius * Math.cos(angle) + (Math.random() - 0.5) * jitter;
-    const y = radius * Math.sin(angle) + (Math.random() - 0.5) * jitter;
+    // Deterministic jitter keeps the layout stable between reloads
+    const jitter = structuralSpread * 0.12;
+    const jitterAngle = fractionFromString(`${node.id}:angle`) * Math.PI * 2;
+    const jitterRadius = (fractionFromString(`${node.id}:radius`) - 0.5) * jitter;
+    const base = polarOffset(radius, angle);
+    const jitterVector = polarOffset(jitterRadius, jitterAngle);
+    const x = base.x + jitterVector.x;
+    const y = base.y + jitterVector.y;
     
     nodePositions.set(node.id, { x, y });
     
@@ -193,28 +323,43 @@ export const knowledgeGraphToGraphology = (
     
     let x: number, y: number;
     
-    // Check if this is a symbol node with a community assignment
     const communityIndex = communityMemberships?.get(nodeId);
-    const symbolTypes = new Set(['Function', 'Class', 'Method', 'Interface']);
     const clusterCenter = communityIndex !== undefined ? clusterCenters.get(communityIndex) : null;
-    
-    if (clusterCenter && symbolTypes.has(node.label)) {
-      // CLUSTER-BASED POSITIONING: Position near cluster center with tight jitter
-      x = clusterCenter.x + (Math.random() - 0.5) * clusterJitter;
-      y = clusterCenter.y + (Math.random() - 0.5) * clusterJitter;
+    const parentId = childToParent.get(nodeId);
+    const parentNode = parentId ? nodeMap.get(parentId) : null;
+    const parentPos = parentId ? nodePositions.get(parentId) : null;
+
+    if (parentId && parentPos && parentNode) {
+      const siblings = (parentToChildren.get(parentId) || []).filter(id => nodeMap.has(id));
+      const sameTypeSiblings = siblings.filter(id => nodeMap.get(id)?.label === node.label);
+      const siblingIndex = Math.max(0, siblings.indexOf(nodeId));
+      const typeIndex = Math.max(0, sameTypeSiblings.indexOf(nodeId));
+      const siblingCount = Math.max(1, siblings.length);
+      const typeCount = Math.max(1, sameTypeSiblings.length);
+      const radiusBase = getChildRadius(parentNode.label, node.label, nodeCount);
+      const radiusBand = Math.floor(typeIndex / 12) * 10;
+      const angleSeed = fractionFromString(`${parentId}:${node.label}`) * Math.PI * 2;
+      const typeAngle = (Math.PI * 2 * (typeIndex % 12)) / Math.min(typeCount, 12);
+      const siblingTwist = ((siblingIndex / siblingCount) - 0.5) * 0.5;
+      const jitterAngle = fractionFromString(`${nodeId}:child-angle`) * Math.PI * 2;
+      const jitterRadius = (fractionFromString(`${nodeId}:child-radius`) - 0.5) * childJitter * 0.4;
+      const base = polarOffset(radiusBase + radiusBand, angleSeed + typeAngle + siblingTwist);
+      const jitterVector = polarOffset(jitterRadius, jitterAngle);
+      x = parentPos.x + base.x + jitterVector.x;
+      y = parentPos.y + base.y + jitterVector.y;
+    } else if (clusterCenter && COMMUNITY_COLORED_TYPES.has(node.label)) {
+      const lane = getCommunityLaneRadius(node.label);
+      const angle = fractionFromString(`${nodeId}:cluster-angle`) * Math.PI * 2;
+      const radius = lane + fractionFromString(`${nodeId}:cluster-radius`) * clusterJitter;
+      const offset = polarOffset(radius, angle);
+      x = clusterCenter.x + offset.x;
+      y = clusterCenter.y + offset.y;
     } else {
-      // HIERARCHY-BASED POSITIONING: Position near parent
-      const parentId = childToParent.get(nodeId);
-      const parentPos = parentId ? nodePositions.get(parentId) : null;
-      
-      if (parentPos) {
-        x = parentPos.x + (Math.random() - 0.5) * childJitter;
-        y = parentPos.y + (Math.random() - 0.5) * childJitter;
-      } else {
-        // No parent found - position randomly but still spread out
-        x = (Math.random() - 0.5) * structuralSpread * 0.5;
-        y = (Math.random() - 0.5) * structuralSpread * 0.5;
-      }
+      const angle = fractionFromString(`${nodeId}:orphan-angle`) * Math.PI * 2;
+      const radius = structuralSpread * 0.15 + fractionFromString(`${nodeId}:orphan-radius`) * structuralSpread * 0.2;
+      const offset = polarOffset(radius, angle);
+      x = offset.x;
+      y = offset.y;
     }
     
     nodePositions.set(nodeId, { x, y });
@@ -226,7 +371,7 @@ export const knowledgeGraphToGraphology = (
     const hasCommunity = communityIndex !== undefined;
     
     // Symbol nodes get colored by community if available
-    const usesCommunityColor = hasCommunity && symbolTypes.has(node.label);
+    const usesCommunityColor = hasCommunity && COMMUNITY_COLORED_TYPES.has(node.label);
     const nodeColor = usesCommunityColor 
       ? getCommunityColor(communityIndex!)
       : NODE_COLORS[node.label] || '#9ca3af';
@@ -298,11 +443,11 @@ export const knowledgeGraphToGraphology = (
   
   knowledgeGraph.relationships.forEach((rel) => {
     if (graph.hasNode(rel.sourceId) && graph.hasNode(rel.targetId)) {
-      if (!graph.hasEdge(rel.sourceId, rel.targetId)) {
+      if (!graph.hasEdge(rel.id)) {
         const style = EDGE_STYLES[rel.type] || { color: '#4a4a5a', sizeMultiplier: 0.5 };
-        const curvature = 0.12 + (Math.random() * 0.08);
+        const curvature = 0.12 + (fractionFromString(`${rel.id}:curve`) * 0.08);
         
-        graph.addEdge(rel.sourceId, rel.targetId, {
+        graph.addEdgeWithKey(rel.id, rel.sourceId, rel.targetId, {
           size: edgeBaseSize * style.sizeMultiplier,
           color: style.color,
           relationType: rel.type,
